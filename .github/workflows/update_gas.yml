@@ -18,32 +18,26 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Playwright
-        run: pip install -q playwright
+      - name: Install SeleniumBase
+        run: pip install -q seleniumbase
 
       - name: Fetch AAA Gas Prices
         run: |
           python3 - << 'EOF'
-          import re, sys
+          import re, sys, time
           from pathlib import Path
-          from playwright.sync_api import sync_playwright
+          from seleniumbase import SB
 
-          with sync_playwright() as p:
-              browser = p.chromium.launch(
-                  channel="chrome",
-                  headless=True,
-                  args=["--disable-blink-features=AutomationControlled"]
-              )
-              ctx = browser.new_context(
-                  user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                  viewport={"width": 1280, "height": 800},
-                  locale="en-US",
-              )
-              page = ctx.new_page()
-              page.goto("https://gasprices.aaa.com/", wait_until="domcontentloaded", timeout=30000)
-              page.wait_for_timeout(4000)
-              text = page.inner_text("body")
-              browser.close()
+          with SB(uc=True, xvfb=True) as sb:
+              sb.uc_open_with_reconnect("https://gasprices.aaa.com/", reconnect_time=6)
+              text = sb.get_text("body")
+              if "Current Avg" not in text:
+                  try:
+                      sb.uc_gui_click_captcha()
+                  except Exception:
+                      pass
+                  time.sleep(6)
+                  text = sb.get_text("body")
 
           def find_price(label):
               m = re.search(rf"{label}.*?\$([1-8]\.\d{{3,4}})", text, re.I | re.S)
