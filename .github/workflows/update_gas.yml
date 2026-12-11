@@ -1,0 +1,71 @@
+name: Update AAA Gas
+
+on:
+  schedule:
+    - cron: '35 9,10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright
+        run: pip install -q playwright
+
+      - name: Fetch AAA Gas Prices
+        run: |
+          python3 - << 'EOF'
+          import re, sys
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(
+                  channel="chrome",
+                  headless=True,
+                  args=["--disable-blink-features=AutomationControlled"]
+              )
+              ctx = browser.new_context(
+                  user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                  viewport={"width": 1280, "height": 800},
+                  locale="en-US",
+              )
+              page = ctx.new_page()
+              page.goto("https://gasprices.aaa.com/", wait_until="domcontentloaded", timeout=30000)
+              page.wait_for_timeout(4000)
+              text = page.inner_text("body")
+              browser.close()
+
+          def find_price(label):
+              m = re.search(rf"{label}.*?\$([1-8]\.\d{{3,4}})", text, re.I | re.S)
+              return m.group(1) if m else None
+
+          cur = find_price(r"Current\s+Avg\.?")
+          yest = find_price(r"Yesterday\s+Avg\.?")
+          week = find_price(r"Week\s+Ago\s+Avg\.?")
+
+          if not (cur and yest and week):
+              print("ERROR: No se encontraron los precios. Primeros 400 chars:")
+              print(text[:400])
+              sys.exit(1)
+
+          out = f"{cur} {yest} {week}\n"
+          Path("aaa_gas.txt").write_text(out, encoding="utf-8")
+          print("OK ->", out.strip())
+          EOF
+
+      - name: Commit and Push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add aaa_gas.txt
+          git diff --cached --quiet || (git commit -m "Update AAA gas prices" && git push)
